@@ -1,0 +1,105 @@
+name: Security checks
+
+on:
+    pull_request: {}
+    push:
+        branches: [develop, master]
+    merge_group:
+        types: [checks_requested]
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+    cancel-in-progress: true
+
+permissions:
+    contents: read
+    security-events: write
+
+jobs:
+    dependency_audit:
+        name: Dependency vulnerability audit
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+
+            - uses: actions/setup-node@v4
+              with:
+                  package-manager-cache: false
+                  node-version-file: ".node-version"
+
+            - name: Install dependencies
+              run: yarn install --frozen-lockfile
+
+            - name: Yarn audit (high+ only)
+              run: |
+                  set -eo pipefail
+                  audit_output=$(mktemp)
+                  yarn audit --groups dependencies --json > "$audit_output" || true
+
+                  high_or_critical=$(jq -r 'select(.type=="auditAdvisory") | .data.advisory.severity' "$audit_output" | grep -Ec '^(high|critical)$' || true)
+
+                  if [ "$high_or_critical" -gt 0 ]; then
+                      echo "Found $high_or_critical high/critical dependency vulnerabilities"
+                      cat "$audit_output"
+                      exit 1
+                  fi
+
+            - name: OSV scanner
+              uses: google/osv-scanner-action/osv-scanner-action@v2.3.3
+              with:
+                  scan-args: |-
+                      --lockfile=yarn.lock
+
+    semgrep:
+        name: Semgrep SAST
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Semgrep
+              uses: semgrep/semgrep-action@v1
+              with:
+                  config: >-
+                      p/security-audit
+                      p/secrets
+
+    gitleaks:
+        name: Gitleaks secret scan
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+
+            - name: Run Gitleaks (pull request range)
+              if: github.event_name == 'pull_request'
+              uses: gitleaks/gitleaks-action@v2
+              with:
+                  args: detect --redact --log-opts="${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}"
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+            - name: Run Gitleaks (push/merge queue range)
+              if: github.event_name != 'pull_request'
+              uses: gitleaks/gitleaks-action@v2
+              with:
+                  args: detect --redact --log-opts="${{ github.event.before }}..${{ github.sha }}"
+              env:
+                  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    trivy:
+        name: Trivy filesystem scan
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v4
+
+            - name: Trivy FS scan
+              uses: aquasecurity/trivy-action@0.24.0
+              with:
+                  scan-type: fs
+                  scan-ref: .
+                  severity: CRITICAL,HIGH
+                  ignore-unfixed: true
+                  exit-code: "1"

@@ -1,0 +1,25 @@
+{
+  "name": "@blackout/root",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Blackout monorepo \u2013 secure communication platform",
+  "license": "SEE LICENSE IN README.md",
+  "type": "module",
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "dev": "turbo run dev",
+    "clean": "turbo run clean",
+    "smoke:aligned": "node tools/ci/run-smoke-aligned-checks.mjs",
+    "ci:parity": "node tools/ci/run-centralized-parity.mjs"
+  },
+  "devDependencies": {
+    "turbo": "^2.4.0",
+    "typescript": "5.9.3"
+  }
+}
